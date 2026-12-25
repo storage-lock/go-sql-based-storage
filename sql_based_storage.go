@@ -118,7 +118,12 @@ func (x *SqlBasedStorage) CreateWithVersion(ctx context.Context, lockId string, 
 		return err
 	}
 	if affected == 0 {
-		return storage_lock.ErrVersionMiss
+		// 按 Storage 契约（go-storage/storage.go 的 CreateWithVersion 定义），
+		// "记录已存在"必须返回 ErrLockAlreadyExists，而不是 ErrVersionMiss。
+		// 裸 INSERT 撞唯一键通常直接报驱动错误（由各方言子类按错误消息识别）；
+		// 沿用 MERGE 之类"已存在就跳过"写法的 provider（如 snowflake）会以 0 行为信号，
+		// 这里统一按"已存在"映射。核心层 Lock/TryLock 把二者都当作可重试的抢占失败。
+		return storage_lock.ErrLockAlreadyExists
 	}
 	return nil
 }
@@ -185,6 +190,12 @@ func (x *SqlBasedStorage) Get(ctx context.Context, lockId string) (lockInformati
 // GetTime 获取Storage实例的时间
 func (x *SqlBasedStorage) GetTime(ctx context.Context) (now time.Time, returnError error) {
 
+	// 注入了外部时间源（NTP 等）时以它为准，不再查数据库：
+	// 见 SqlBasedStorageOptions.TimeProvider 的说明。
+	if x.options != nil && x.options.TimeProvider != nil {
+		return x.options.TimeProvider.GetTime(ctx)
+	}
+
 	db, err := x.options.ConnectionManager.Take(ctx)
 	if err != nil {
 		return time.Time{}, err
@@ -197,7 +208,10 @@ func (x *SqlBasedStorage) GetTime(ctx context.Context) (now time.Time, returnErr
 	}()
 
 	var zero time.Time
-	// TODO 多实例的情况下可能会有问题，允许其能够比较方便的切换到NTP TimeProvider
+	// 时间来源：默认由 SqlProvider.NowTimestampSql 查出数据库服务端当前时间的 Unix 秒数
+	// （见 Sql92Provider 及各方言 provider）。它有两个固有局限：① 粒度是秒；
+	// ② 多数方言的表达式把服务端"本地时间"按 UTC 偏移换算，服务端时区配错会整体偏移。
+	// 需要亚秒精度或跨时区统一口径时，用 options.SetTimeProvider 注入外部时间源，走上面的分支。
 	sql, params := x.options.SqlProvider.NowTimestampSql(ctx, x.options.TableFullName)
 	// 漏洞修复：原用 db.Query，ctx 取消/超时不传播到查询，与同文件其它方法（ExecContext/QueryContext）
 	// 不一致。看门狗续租路径若对 GetTime 设了 ctx 超时，Query 不响应会导致续租流程卡在存储层，
@@ -221,9 +235,11 @@ func (x *SqlBasedStorage) GetTime(ctx context.Context) (now time.Time, returnErr
 		return zero, err
 	}
 
-	// TODO 时区，这里的时区可能会产生的问题？
-	// 1. Storage的多个实例的时区不一致
-	// 2. 锁的多个竞争者所在机器的时区不一致
+	// 时区口径：NowTimestampSql 返回的是 Unix 秒数，本身与时区无关；只有各方言里
+	// "本地时间 - 1970-01-01" 这类日期算术（如 Oracle/DB2/火鸟）依赖服务端会话时区，
+	// 服务端时区设定与竞争节点所在时区不一致时会整体偏移。正确口径是让数据库服务端
+	// 的会话时区固定（如 MySQL 设 time_zone='+00:00'、Oracle 设 DBTIMEZONE='UTC'），
+	// 或直接用 options.SetTimeProvider 注入 NTP 时间源。
 	return time.Unix(int64(databaseTimestamp), 0), nil
 }
 

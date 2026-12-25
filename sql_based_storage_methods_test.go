@@ -201,7 +201,7 @@ func TestSqlBasedStorage_CreateWithVersion_Success(t *testing.T) {
 	assert.NoError(t, err)
 }
 
-func TestSqlBasedStorage_CreateWithVersion_VersionMiss(t *testing.T) {
+func TestSqlBasedStorage_CreateWithVersion_AlreadyExists(t *testing.T) {
 	s, _, mock := newTestStorage(t)
 
 	lockInfo := &storage.LockInformation{
@@ -211,11 +211,14 @@ func TestSqlBasedStorage_CreateWithVersion_VersionMiss(t *testing.T) {
 		LockCount: 1,
 	}
 
+	// MERGE 类 provider（如 snowflake）以"0 行"表达"记录已存在"，
+	// 按 go-storage 契约必须映射为 ErrLockAlreadyExists。
 	mock.ExpectExec("INSERT INTO").WillReturnResult(sqlmock.NewResult(0, 0))
 
 	ctx := context.Background()
 	err := s.CreateWithVersion(ctx, "lock-1", 1, lockInfo)
-	assert.ErrorIs(t, err, storage_lock.ErrVersionMiss)
+	assert.ErrorIs(t, err, storage_lock.ErrLockAlreadyExists)
+	assert.NotErrorIs(t, err, storage_lock.ErrVersionMiss)
 }
 
 type errorResult struct{}
