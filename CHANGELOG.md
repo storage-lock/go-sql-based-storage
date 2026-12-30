@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.1.3
+_发布日期：2026-12-30_
+
+- build: 依赖对齐到 go-storage v0.2.0 / go-storage-lock v0.3.8
+
 ## v0.0.3
 _发布日期：2026-10-24_
 
