@@ -1,6 +1,7 @@
 # Changelog
 
-## Unreleased
+## v0.1.4
+_发布日期：2027-01-01_
 
 - feat: 新增可选接口 `CreateTableScriptProvider`，让「没有 CREATE TABLE IF NOT EXISTS」的方言
   （实测 Firebird 5）用脚本（EXECUTE BLOCK）完成幂等建表；`Init` 用类型断言探测，未实现的
