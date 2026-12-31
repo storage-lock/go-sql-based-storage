@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- feat: 实现可选接口 `storage.HealthCheckable`（`Health(ctx) error`），供 HTTP 服务的
+  `/health` 做真实存储级探活（P1-4）。对连接管理器借到的连接执行 `PingContext`，mysql/postgresql 等嵌入本基类的方言自动获得该能力；连接管理器交回 nil 时返回错误而不是 panic。
+
 ## v0.1.4
 _发布日期：2027-01-01_
 

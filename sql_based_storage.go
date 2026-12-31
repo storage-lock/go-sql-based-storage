@@ -3,6 +3,7 @@ package sql_based_storage
 import (
 	"context"
 	"errors"
+	"fmt"
 	"github.com/golang-infrastructure/go-iterator"
 	"github.com/storage-lock/go-storage"
 	storage_lock "github.com/storage-lock/go-storage-lock"
@@ -15,6 +16,7 @@ type SqlBasedStorage struct {
 }
 
 var _ storage.Storage = &SqlBasedStorage{}
+var _ storage.HealthCheckable = &SqlBasedStorage{}
 
 func NewSqlBasedStorage(options *SqlBasedStorageOptions) (*SqlBasedStorage, error) {
 
@@ -294,4 +296,27 @@ func (x *SqlBasedStorage) List(ctx context.Context) (iterator iterator.Iterator[
 
 func (x *SqlBasedStorage) Watch(ctx context.Context, lockId string) (<-chan *storage.LockInformation, error) {
 	return storage.NewPollingLockWatcher(x, 500*time.Millisecond).Watch(ctx, lockId)
+}
+
+// Health 实现 storage.HealthCheckable：从连接管理器借一次连接做 PingContext，
+// 验证数据库服务端可达。嵌入 SqlBasedStorage 的方言（mysql/postgresql 等）自动获得此能力。
+func (x *SqlBasedStorage) Health(ctx context.Context) (returnError error) {
+	if x.options == nil || x.options.ConnectionManager == nil {
+		return fmt.Errorf("sql based storage not initialized (connection manager is nil)")
+	}
+	db, err := x.options.ConnectionManager.Take(ctx)
+	if err != nil {
+		return err
+	}
+	if db == nil {
+		// 连接管理器交回 nil 是它自己的契约违背，这里必须转成错误，
+		// 而不是让 db.PingContext 在探针请求里 panic（探针会被打挂整个进程）。
+		return fmt.Errorf("sql based storage: connection manager returned nil db")
+	}
+	defer func() {
+		if returnErr := x.options.ConnectionManager.Return(ctx, db); returnErr != nil && returnError == nil {
+			returnError = returnErr
+		}
+	}()
+	return db.PingContext(ctx)
 }
