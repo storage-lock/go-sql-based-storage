@@ -776,3 +776,54 @@ func TestSqlBasedStorageWatch(t *testing.T) {
 	_, err = s.Watch(ctx, "")
 	assert.Error(t, err)
 }
+
+// scriptProviderForTest 模拟「没有 CREATE TABLE IF NOT EXISTS」的方言（如 Firebird）。
+type scriptProviderForTest struct {
+	*Sql92Provider
+	script string
+	ok     bool
+}
+
+func (p *scriptProviderForTest) CreateTableIfNotExistsScript(ctx context.Context, tableFullName string) (string, []any, bool) {
+	return p.script, nil, p.ok
+}
+
+var _ CreateTableScriptProvider = (*scriptProviderForTest)(nil)
+
+// 实现了脚本钩子的方言，Init 必须执行脚本语句，而不是单条 CREATE TABLE。
+func TestSqlBasedStorage_Init_UsesCreateTableScriptProvider(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	assert.NoError(t, err)
+
+	provider := &scriptProviderForTest{Sql92Provider: NewSql92Provider(), script: "EXECUTE BLOCK AS BEGIN SELECT 1; END", ok: true}
+	opts := NewSqlBasedStorageOptions().
+		SetSqlProvider(provider).
+		SetConnectionManager(storage.NewFixedSqlDBConnectionManager(db)).
+		SetTableFullName("test_locks")
+
+	s, err := NewSqlBasedStorage(opts)
+	assert.NoError(t, err)
+
+	mock.ExpectExec("EXECUTE BLOCK").WillReturnResult(sqlmock.NewResult(1, 1))
+	assert.NoError(t, s.Init(context.Background()))
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+// ok=false 时必须回退到原来的单语句路径，保证未实现/不启用脚本的方言行为不变。
+func TestSqlBasedStorage_Init_FallsBackWhenScriptNotProvided(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	assert.NoError(t, err)
+
+	provider := &scriptProviderForTest{Sql92Provider: NewSql92Provider(), script: "", ok: false}
+	opts := NewSqlBasedStorageOptions().
+		SetSqlProvider(provider).
+		SetConnectionManager(storage.NewFixedSqlDBConnectionManager(db)).
+		SetTableFullName("test_locks")
+
+	s, err := NewSqlBasedStorage(opts)
+	assert.NoError(t, err)
+
+	mock.ExpectExec("CREATE TABLE IF NOT EXISTS").WillReturnResult(sqlmock.NewResult(1, 1))
+	assert.NoError(t, s.Init(context.Background()))
+	assert.NoError(t, mock.ExpectationsWereMet())
+}

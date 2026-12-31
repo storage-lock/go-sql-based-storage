@@ -58,13 +58,34 @@ func (x *SqlBasedStorage) Init(ctx context.Context) (returnError error) {
 		}
 	}()
 
-	// 创建存储锁信息需要的表
+	// 创建存储锁信息需要的表。
+	// 优先走方言的可选脚本钩子：有些方言没有 `CREATE TABLE IF NOT EXISTS`（Firebird 5 实测
+	// 会报 `Token unknown ... IF`），单条语句无法幂等建表，只能靠脚本（如 EXECUTE BLOCK）。
+	// 未实现该钩子的方言返回 ok=false，继续走原来的单语句路径，行为不变。
+	if scriptProvider, ok := x.options.SqlProvider.(CreateTableScriptProvider); ok {
+		if script, params, ok := scriptProvider.CreateTableIfNotExistsScript(ctx, x.options.TableFullName); ok && script != "" {
+			_, err = db.ExecContext(ctx, script, params...)
+			if err != nil {
+				return err
+			}
+			return nil
+		}
+	}
+
 	sql, params := x.options.SqlProvider.CreateTableSql(ctx, x.options.TableFullName)
 	_, err = db.ExecContext(ctx, sql, params...)
 	if err != nil {
 		return err
 	}
 	return nil
+}
+
+// CreateTableScriptProvider 是可选接口：方言可以用一个脚本（而不是单条 CREATE TABLE）
+// 完成「表不存在才建」的幂等建表。SqlBasedStorage.Init 会通过类型断言探测它，
+// 未实现的方言不受影响。为什么用类型断言而不是把方法写进 SqlProvider 接口：
+// SqlProvider 是公开接口，加方法会让所有基于 Go 接口赋值的外部方言提供者编译失败（破坏性变更）。
+type CreateTableScriptProvider interface {
+	CreateTableIfNotExistsScript(ctx context.Context, tableFullName string) (script string, params []any, ok bool)
 }
 
 func (x *SqlBasedStorage) UpdateWithVersion(ctx context.Context, lockId string, exceptedVersion, newVersion storage.Version, lockInformation *storage.LockInformation) (returnError error) {
