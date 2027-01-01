@@ -301,7 +301,10 @@ func (x *SqlBasedStorage) Watch(ctx context.Context, lockId string) (<-chan *sto
 // Health 实现 storage.HealthCheckable：从连接管理器借一次连接做 PingContext，
 // 验证数据库服务端可达。嵌入 SqlBasedStorage 的方言（mysql/postgresql 等）自动获得此能力。
 func (x *SqlBasedStorage) Health(ctx context.Context) (returnError error) {
-	if x.options == nil || x.options.ConnectionManager == nil {
+	// 方言（postgresql / sqlserver / oracle / db2 ...）嵌入的是 *SqlBasedStorage，
+	// 零值方言的嵌入指针是 nil。此时 x 自身为 nil，`x.options` 直接解引用会
+	// SIGSEGV——探针请求把进程打挂，比探测失败严重得多。这里必须挡在最前面。
+	if x == nil || x.options == nil || x.options.ConnectionManager == nil {
 		return fmt.Errorf("sql based storage not initialized (connection manager is nil)")
 	}
 	db, err := x.options.ConnectionManager.Take(ctx)

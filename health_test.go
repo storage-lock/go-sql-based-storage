@@ -38,6 +38,19 @@ func TestSqlBasedStorage_Health_NilOptions(t *testing.T) {
 	}
 }
 
+// TestSqlBasedStorage_Health_NilReceiver 守住一个真实高危缺陷：方言仓（postgresql /
+// sqlserver / oracle / db2 ...）嵌入的是 *SqlBasedStorage，零值方言的嵌入指针是 nil。
+// 此时调用 Health 的接收者本身就是 nil，v0.1.5 的实现会在 `x.options` 上解引用并
+// SIGSEGV——探针请求直接把进程打挂。这里断言返回错误而不是崩溃。
+func TestSqlBasedStorage_Health_NilReceiver(t *testing.T) {
+	var s *SqlBasedStorage
+	// 必须是真的 nil 指针接收者，不能是 &SqlBasedStorage{}
+	err := s.Health(context.Background())
+	if err == nil {
+		t.Fatal("nil 接收者上调用 Health 应返回错误")
+	}
+}
+
 func TestSqlBasedStorage_Health_TakeError(t *testing.T) {
 	s, err := NewSqlBasedStorage(NewSqlBasedStorageOptions().
 		SetConnectionManager(&healthTakeErrManager{}).

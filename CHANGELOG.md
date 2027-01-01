@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.1.6
+_发布日期：2027-01-01_
+
+- fix: `Health` 对零值接收者（nil `*SqlBasedStorage`）加守卫。嵌入本基类的 SQL 方言
+  （sqlserver / oracle / db2 / sqldb / access / sybase / teradata / snowflake / firebird /
+  percona / oceanbase）在零值（未初始化）时嵌入指针为 nil，探针调用 `Health` 会直接
+  解引用 `x.options` 触发 SIGSEGV——把服务进程打挂比返回「不健康」严重得多。
+  现在返回 `sql based storage not initialized (connection manager is nil)`。
+
 ## v0.1.5
 _发布日期：2027-01-01_
 
